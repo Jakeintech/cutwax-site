@@ -45,15 +45,15 @@ const N=360,STEPS=16,DT=1/120,TAU=6.283185307179586;
 // unit circle at the 16 step angles, written out so no libm is involved
 const C1=0.9238795325112867,S1=0.3826834323650898,Q=0.7071067811865476;
 const CO=[1,C1,Q,S1,0,-S1,-Q,-C1,-1,-C1,-Q,-S1,0,S1,Q,C1],SI=[0,S1,Q,C1,1,C1,Q,S1,0,-S1,-Q,-C1,-1,-C1,-Q,-S1];
-const TUNING={rim:170,label:48,line:3.2,tight:6.6,noteR:8,flawR:7,vmax:125,lag:0.05,rpmLap:0.25,noteLife:1.5,noteEvery:2.1,dMin:13,dMax:44,maxLayers:8,flawLoss:2,flip:1.3,start:4,fullBonus:32,noteBonus:60};
+const TUNING={rim:170,label:48,line:3.2,tight:6.6,noteR:8,flawR:7,vmax:125,lag:0.05,rpmLap:0.25,noteLife:1.5,noteEvery:2.1,dMin:13,dMax:44,maxLayers:8,flawLoss:2,flip:1.3,start:4,fullBonus:32,noteBonus:60,saveLen:360,saveRamp:90,saveGap:10};
 const MODES={endless:{rpm:[33,37,41,45,50,56,63,70,78],flaws:[0,2,4,6,7,8,9]},daily:{rpm:[33,37,41,45,50,56,63,70,78],flaws:[2,3,5,6,7,8,9]},
- first:{rpm:[27,33,37,41,45,50,56,63,70,78],flaws:[0,0,2,4,6,7,8,9]},
+ first:{rpm:[27,33,37,41,45,50,56,63,70,78],flaws:[0,0,2,4,6,7,8,9],saves:2},
  slow:{rpm:[25,26,27,28,30,32,34,36,38,40,42,44,46,48,50,52,54,56,58,60,62,64,66,68,70,72],flaws:[0],lap:0},fast:{rpm:[52,58,64,71,78],flaws:[0,2,4,6,8,9]}};
 class Rng{constructor(s){this.s=s>>>0}next(){let a=this.s=(this.s+0x6D2B79F5)>>>0;let t=Math.imul(a^a>>>15,1|a)>>>0;t=((t+Math.imul(t^t>>>7,61|t))^t)>>>0;return((t^t>>>14)>>>0)/4294967296}}
 const at=(a,i)=>a[Math.min(i,a.length-1)];
 class Sim{
- constructor(seed,mode='endless',t){this.T=Object.assign({},TUNING,t);this.mode=mode;this.M=MODES[mode];this.seed=seed>>>0;this.rng=new Rng(seed);this.time=0;this.side=0;this.score=0;this.laps=0;this.layers=1;this.maxLayers=1;this.notes=0;this.tightSteps=0;this.streak=0;this.bestStreak=0;this.over=false;this.ev=[];this.sides=[];this.newSide()}
- newSide(){const T=this.T;this.g=new Float64Array(N*80);this.ink=new Uint8Array(N*80);for(let i=0;i<N;i++)this.g[i]=T.rim;this.k=N;this.r=this.target=T.rim-T.start;this.frac=0;this.nextNote=.5;this.pause=this.side?T.flip:0;this.lastStep=-1;this.obj=[];this.makeFlaws()}
+ constructor(seed,mode='endless',t){this.T=Object.assign({},TUNING,t);this.mode=mode;this.M=MODES[mode];this.seed=seed>>>0;this.rng=new Rng(seed);this.time=0;this.side=0;this.score=0;this.laps=0;this.layers=1;this.maxLayers=1;this.notes=0;this.tightSteps=0;this.streak=0;this.bestStreak=0;this.saves=this.M.saves||0;this.guard=0;this.over=false;this.ev=[];this.sides=[];this.newSide()}
+ newSide(){const T=this.T;this.g=new Float64Array(N*80);this.ink=new Uint8Array(N*80);for(let i=0;i<N;i++)this.g[i]=T.rim;this.k=N;this.r=this.target=T.rim-T.start;this.frac=0;this.nextNote=.5;this.pause=this.side?T.flip:0;this.lastStep=-1;this.guard=0;this.obj=[];this.makeFlaws()}
  get lap(){return(this.k-N)/N}
  get rpm(){return Math.min(84,at(this.M.rpm,this.side)+(this.M.lap===0?0:this.T.rpmLap)*this.lap)}
  wall(ahead){const i=this.k+ahead-N;return i<this.k?this.g[i]:this.r}
@@ -67,8 +67,12 @@ class Sim{
   this.target=Math.max(T.label-3,Math.min(T.rim-2,this.target+move));
   const v=Math.max(-T.vmax,Math.min(T.vmax,(this.target-this.r)/T.lag)),r0=this.r,r1=r0+v*DT,adv=this.rpm/60*N*DT+this.frac,n=Math.floor(adv);this.frac=adv-n;
   if(n===0){this.r=r1;return}
-  for(let i=1;i<=n;i++){const r=r0+(r1-r0)*i/n,k=this.k,deg=k%N;this.g[k]=r;this.ink[k]=this.layers<T.maxLayers?this.layers:8-Math.floor((k-N)/N)%8;this.r=r;const gap=this.g[k-N]-r,first=k<2*N;this.k++;
-   if(!first&&gap<T.line){this.over=true;this.sides.push(this.k);this.ev.push({t:'touch'});return}
+  for(let i=1;i<=n;i++){let r=r0+(r1-r0)*i/n;const k=this.k,deg=k%N;
+   // the gentle start: on side A of a first run, a touch eases the cutter back off the line instead of ending it
+   if(this.saves>0&&this.guard===0&&this.side===0&&k>=2*N&&this.g[k-N]-r<T.line){this.saves--;this.guard=T.saveLen;this.ev.push({t:'save'})}
+   const held=this.guard>0;if(held){const e=T.saveLen-this.guard,lim=this.g[k-N]-T.line-T.saveGap*(e<T.saveRamp?e/T.saveRamp:1);if(r>lim)r=lim;if(this.target>lim)this.target=lim;this.guard--}
+   this.g[k]=r;this.ink[k]=this.layers<T.maxLayers?this.layers:8-Math.floor((k-N)/N)%8;this.r=r;const gap=this.g[k-N]-r,first=k<2*N;this.k++;
+   if(!first&&!held&&gap<T.line){this.over=true;this.sides.push(this.k);this.ev.push({t:'touch'});return}
    for(const o of this.obj){if(o.st)continue;let d=Math.abs(o.deg-deg);if(d>N/2)d=N-d;const ds=d/N*TAU*o.r;if(ds>9)continue;const dr=o.r-r,q=Math.sqrt(ds*ds+dr*dr);
     if(o.kind===0){if(q<T.noteR){o.st=1;this.notes++;if(this.layers<T.maxLayers){this.layers++;this.maxLayers=Math.max(this.maxLayers,this.layers)}else this.score+=T.noteBonus;this.ev.push({t:'note',o})}}
     else if(q<T.flawR){o.st=2;this.layers=Math.max(1,this.layers-T.flawLoss);this.ev.push({t:'flaw',o})}}
@@ -130,7 +134,7 @@ function initGL(){const sh=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,
 const L=n=>loc[n]??(loc[n]=gl.getUniformLocation(prog,n));
 const data=new Float32Array(N*80*2);
 // ---- state
-let sim,bot,mode='endless',state='title',move=0,acc=0,zoom=1,shown=0,shake=0,flash=0,sparks=[],pops=[],flipT=0,endT=0,last=0,over=null,best=0,plays=0,dragId=null,lastY=0,down=0,paused=false,cutX=0,frozen=null,hint=0,full=null;
+let sim,bot,mode='endless',state='title',move=0,acc=0,zoom=1,shown=0,shake=0,flash=0,sparks=[],pops=[],flipT=0,endT=0,last=0,over=null,best=0,plays=0,dragId=null,lastY=0,down=0,paused=false,cutX=0,frozen=null,hint=0,full=null,bumped=-9;
 const store={get(k,d){try{return JSON.parse(localStorage.getItem('dw_'+k))??d}catch{return d}},set(k,v){try{localStorage.setItem('dw_'+k,JSON.stringify(v))}catch{}}};
 best=store.get('best',0);plays=store.get('plays',0);let muted=store.get('muted',false);
 const today=new Date(),dayNo=Math.floor(Date.UTC(today.getFullYear(),today.getMonth(),today.getDate())/864e5)-20800;
@@ -144,14 +148,15 @@ const loopTo=(n,v,r=1)=>{const l=loops[n];if(l){l.h.gain.setTargetAtTime(v,ac.cu
 function song(){const k=sim.seed+'|'+sim.side;if(k!==songKey){songKey=k;songOf=Synth.song(sim.seed,sim.side)}return songOf}
 const buzz=ms=>{if(!muted&&navigator.vibrate)navigator.vibrate(ms)};
 // ---- flow
-function start(m,s){mode=m;sim=new Sim(s??seedNow(),m==='endless'&&plays<2?'first':m);bot=null;state='play';acc=0;move=0;over=null;sparks=[];pops=[];frozen=null;full=null;flash=0;zoom=1;shown=0;endT=0;hint=plays<4?1:0;flipT=0;paused=false;audio();ac&&ac.resume()}
+function start(m,s){mode=m;sim=new Sim(s??seedNow(),m==='endless'&&(plays<2||plays<8&&!store.get('side',0))?'first':m);bot=null;state='play';acc=0;move=0;over=null;sparks=[];pops=[];frozen=null;full=null;flash=0;zoom=1;shown=0;endT=0;bumped=-9;hint=plays<4?1:0;flipT=0;paused=false;audio();ac&&ac.resume()}
 function attract(){sim=new Sim(store.get('plays',0)*13+7,'endless');bot=new Bot(sim,'typical',5);frozen=null;zoom=1}
 function handle(e){const p=pal();if(e.t==='step'){const sg=song();if(state!=='title')for(let l=1;l<=sim.layers;l++)for(const v of sg(l,e.st,e.lap))play(v,1);if(e.tight){if(state!=='title')play(Synth.tick(sim.streak),.55);spray(3,p.inks[sim.layers-1]);if(sim.streak%4===0)buzz(6)}}
  else if(e.t==='note'){pops.push({t:0,s:sim.layers>=8&&sim.T.maxLayers===8&&sim.notes>7?'+60':'×'+sim.layers,x:0,y:0});spray(16,p.note);if(state==='play'){play(['bell',Synth.deg(69,sim.layers+3)],1.6);buzz(18)}}
  else if(e.t==='flaw'){pops.push({t:0,s:'×'+sim.layers,bad:1});shake=6;spray(10,p.flaw);if(state==='play'){play(['flaw'],1.4);buzz(40)}}
+ else if(e.t==='save'){bumped=sim.time;shake=6;flash=.7;spray(10,p.flaw);if(state==='play'){play(['flaw'],1.4);buzz(40)}}
  else if(e.t==='full'){flipT=sim.T.flip;frozen={g:sim.lastG,ink:sim.lastInk,k:sim.lastK,side:sim.side,obj:[]};if(!full||sim.lastK>=full.k)full={g:sim.lastG,ink:sim.lastInk,k:sim.lastK,side:sim.side-1};if(state==='play'){play(['flip'],1.3);buzz(30)}}
  else if(e.t==='touch'){flash=1;shake=11;endT=0;if(state==='play'){play(['skip'],1.5);buzz([40,30,70]);finish()}else setTimeout(attract,900)}}
-function finish(){state='dead';plays++;store.set('plays',plays);const b=mode==='daily'?store.get('day'+dayNo,0):best;over={score:sim.score,side:sim.side,laps:Math.floor(sim.laps),layers:sim.maxLayers,tight:Math.round(100*sim.tightSteps/Math.max(1,sim.laps*16)),newBest:sim.score>b&&b>0,best:Math.max(b,sim.score),mode};if(mode==='daily')store.set('day'+dayNo,over.best);else{best=over.best;store.set('best',best)}}
+function finish(){state='dead';plays++;store.set('side',Math.max(store.get('side',0),sim.side));store.set('plays',plays);const b=mode==='daily'?store.get('day'+dayNo,0):best;over={score:sim.score,side:sim.side,laps:Math.floor(sim.laps),layers:sim.maxLayers,tight:Math.round(100*sim.tightSteps/Math.max(1,sim.laps*16)),newBest:sim.score>b&&b>0,best:Math.max(b,sim.score),mode};if(mode==='daily')store.set('day'+dayNo,over.best);else{best=over.best;store.set('best',best)}}
 function spray(n,c){const y=CY-sim.r*zoom*S;for(let i=0;i<n;i++)if(sparks.length<140)sparks.push({x:CX,y,vx:60+Math.random()*260,vy:-60-Math.random()*240,a:Math.random()*6,w:(Math.random()-.5)*18,s:2.5+Math.random()*5,t:0,c})}
 const pal=()=>Look[(flipT>.65&&frozen?frozen.side-1:sim.side)%Look.length];
 // ---- update
@@ -193,7 +198,8 @@ function draw(){const p=pal(),[sx,sy]=drawDisc(p);u.setTransform(D,0,0,D,0,0);u.
   u.strokeStyle=p.wax;u.lineWidth=3;u.beginPath();const ay=CY+254*S+a*7;u.moveTo(CX-9,ay);u.lineTo(CX,ay+9);u.lineTo(CX+9,ay);u.stroke();
   const bw=Math.min(150,VW*.4),by=VH-74;button('daily','TODAY',CX-bw-6,by,bw,46,p.wax,p.page,15);button('fast','78 RPM',CX+6,by,bw,46,p.arm,p.page==='#F2E6CF'?'#FFF6E2':p.page,15);
   if(best)text('BEST '+fmt(best),CX,by-22,13,p.wax);if(W.innerWidth)button('mute',muted?'SOUND OFF':'SOUND ON',VW-104,14,90,30,'rgba(0,0,0,0)',p.wax,10)}
- if(state==='play'){if(hint&&sim.time<7&&sim.side===0){u.globalAlpha=sim.time<6?1:7-sim.time;text(sim.time<3?'SLIDE DOWN, SLOWLY':'HUG YOUR LAST LINE',CX,CY+216*S,20*S,p.wax);text(sim.time<3?'Your line spirals in':'Closer is more laps. Touching it ends the run.',CX,CY+241*S,14*S,p.wax,'center','DWB');u.globalAlpha=1}
+ if(state==='play'){const bu=sim.time-bumped;if(bu<2.6&&sim.side===0){u.globalAlpha=Math.min(1,(2.6-bu)*3);text(sim.saves?"THAT'S YOUR OWN LINE":'LAST SAFE BUMP',CX,CY+234*S,20*S,p.arm);text(sim.saves?'One more bump is safe. Then a touch ends the run.':'Touch your line again and the run ends.',CX,CY+259*S,14*S,p.wax,'center','DWB');u.globalAlpha=1}
+  else if(hint&&sim.time<7&&sim.side===0){u.globalAlpha=sim.time<6?1:7-sim.time;text(sim.time<3?'SLIDE DOWN, SLOWLY':'HUG YOUR LAST LINE',CX,CY+216*S,20*S,p.wax);text(sim.time<3?'Your line spirals in':"Closer fits more laps. Just don't touch it.",CX,CY+241*S,14*S,p.wax,'center','DWB');u.globalAlpha=1}
   if(sim.pause>0&&sim.side&&flipT<.65){text('SIDE '+sideName(sim.side),CX,CY+218*S,34*S,p.wax);text(Math.round(sim.rpm)+' RPM',CX,CY+250*S,16*S,p.arm)}
   if(!bot){btns.push({id:'pause',x:VW-58,y:10,w:52,h:52});u.fillStyle=p.wax;rr(VW-38,28,5,18,2);u.fill();rr(VW-28,28,5,18,2);u.fill()}
   if(paused){u.fillStyle=p.page;u.globalAlpha=.94;u.fillRect(0,0,VW,VH);u.globalAlpha=1;text('PAUSED',CX,CY-60,44,p.wax);const w=220;button('resume','KEEP CUTTING',CX-w/2,CY,w,54,p.wax,p.page,17);button('home','END RUN',CX-w/2,CY+66,w,54,p.page,p.wax,15)}}
